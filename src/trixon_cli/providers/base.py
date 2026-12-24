@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import ssl
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
+from pathlib import Path
 from typing import Any
 
 from trixon_cli.models import Message, ProviderResponse, ToolSpec
@@ -13,6 +15,26 @@ from trixon_cli.models import Message, ProviderResponse, ToolSpec
 
 class ProviderError(RuntimeError):
     """Raised when an AI provider call fails or is misconfigured."""
+
+
+def _build_ssl_context() -> ssl.SSLContext:
+    """Create an SSL context that also works with macOS Python.org installs missing certifi."""
+    try:
+        import certifi  # type: ignore[import-not-found]
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        pass
+
+    verify_paths = ssl.get_default_verify_paths()
+    if verify_paths.cafile and Path(verify_paths.cafile).is_file():
+        return ssl.create_default_context()
+
+    for candidate in ("/private/etc/ssl/cert.pem", "/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt"):
+        if Path(candidate).is_file():
+            return ssl.create_default_context(cafile=candidate)
+
+    return ssl.create_default_context()
 
 
 def post_json(
@@ -24,8 +46,9 @@ def post_json(
     """Send an HTTP POST JSON request using only the Python standard library."""
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    ssl_ctx = _build_ssl_context() if url.lower().startswith("https://") else None
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx) as resp:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:

@@ -43,6 +43,37 @@ def parse_dotenv(path: Path) -> dict[str, str]:
     return values
 
 
+def save_dotenv_values(path: Path, updates: dict[str, str]) -> Path:
+    """Create or update key=value pairs in a `.env` file with owner-only permissions."""
+    lines: list[str] = []
+    if path.is_file():
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+    remaining = dict(updates)
+    new_lines: list[str] = []
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key = stripped.partition("=")[0].strip()
+            if key.startswith("export "):
+                key = key[7:].strip()
+            if key in remaining:
+                val = remaining.pop(key)
+                new_lines.append(f"{key}={val}")
+                continue
+        new_lines.append(raw_line)
+
+    for key, val in remaining.items():
+        new_lines.append(f"{key}={val}")
+
+    path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return path
+
+
 def _load_json_config(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}

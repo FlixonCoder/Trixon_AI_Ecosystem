@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 from pathlib import Path
 from typing import Callable, Sequence
 
 from trixon_cli import __version__
 from trixon_cli.agent import TrixonAgent
-from trixon_cli.config import DEFAULT_MODELS, SUPPORTED_PROVIDERS, TrixonConfig
+from trixon_cli.config import (
+    DEFAULT_MODELS,
+    SUPPORTED_PROVIDERS,
+    TrixonConfig,
+    save_dotenv_values,
+)
 from trixon_cli.models import PermissionMode
 from trixon_cli.permissions import PermissionManager
 from trixon_cli.providers import ProviderError, create_provider
@@ -56,6 +62,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run a single prompt and exit instead of starting the interactive REPL.",
     )
     parser.add_argument(
+        "--setup",
+        action="store_true",
+        help="Run interactive provider & API key setup (saved to .env) before chatting.",
+    )
+    parser.add_argument(
         "--no-color",
         action="store_true",
         help="Disable ANSI color output.",
@@ -74,6 +85,7 @@ def _print_help(ui: TerminalUI) -> None:
     ui.write("───────────────────")
     commands = [
         ("/help", "Show this help message"),
+        ("/setup [provider]", "Interactive setup wizard to save an API key (e.g. /setup gemini)"),
         ("/provider [name]", "Show or switch provider (mock, gemini, openai, anthropic, ollama)"),
         ("/model [name]", "Show or switch the active model"),
         ("/permissions [mode]", "Switch mode (strict, standard, dry-run, auto) or 'reset' session rules"),
@@ -88,11 +100,116 @@ def _print_help(ui: TerminalUI) -> None:
     ui.write("")
 
 
+def _run_setup_wizard(
+    config: TrixonConfig,
+    ui: TerminalUI,
+    provider_hint: str | None = None,
+    input_fn: Callable[[str], str] = input,
+    secret_fn: Callable[[str], str] = getpass.getpass,
+) -> bool:
+    """Interactive setup wizard that saves provider credentials into workspace `.env`."""
+    ui.write("")
+    ui.write("Trixon Provider Setup (saved locally to .env — never committed to Git)")
+    ui.write("──────────────────────────────────────────────────────────────────────")
+
+    valid_choices = ("gemini", "openai", "anthropic", "ollama", "mock")
+    chosen = (provider_hint or "").lower().strip()
+    if chosen not in valid_choices:
+        try:
+            raw = input_fn("Provider [gemini / openai / anthropic / ollama / mock] (default: gemini): ")
+        except (KeyboardInterrupt, EOFError):
+            ui.write("")
+            ui.print_info("Setup cancelled.")
+            return False
+        chosen = raw.strip().lower() or "gemini"
+
+    if chosen not in valid_choices:
+        ui.print_error(f"Unknown provider '{chosen}'. Choose one of: {', '.join(valid_choices)}")
+        return False
+
+    updates: dict[str, str] = {"TRIXON_PROVIDER": chosen}
+
+    if chosen == "gemini":
+        ui.print_info("Get a Gemini API key at: https://aistudio.google.com/apikey")
+        try:
+            key = secret_fn("Paste your GEMINI_API_KEY (hidden while typing): ").strip()
+        except (KeyboardInterrupt, EOFError):
+            ui.write("")
+            ui.print_info("Setup cancelled.")
+            return False
+        if not key:
+            ui.print_warning("No API key entered. Setup cancelled.")
+            return False
+        updates["GEMINI_API_KEY"] = key
+        config.gemini_api_key = key
+
+    elif chosen == "openai":
+        try:
+            key = secret_fn("Paste your OPENAI_API_KEY (hidden while typing): ").strip()
+            base_url = input_fn(f"Base URL (Enter for {config.openai_base_url}): ").strip()
+        except (KeyboardInterrupt, EOFError):
+            ui.write("")
+            ui.print_info("Setup cancelled.")
+            return False
+        if not key:
+            ui.print_warning("No API key entered. Setup cancelled.")
+            return False
+        updates["OPENAI_API_KEY"] = key
+        config.openai_api_key = key
+        if base_url:
+            updates["OPENAI_BASE_URL"] = base_url.rstrip("/")
+            config.openai_base_url = base_url.rstrip("/")
+
+    elif chosen == "anthropic":
+        try:
+            key = secret_fn("Paste your ANTHROPIC_API_KEY (hidden while typing): ").strip()
+        except (KeyboardInterrupt, EOFError):
+            ui.write("")
+            ui.print_info("Setup cancelled.")
+            return False
+        if not key:
+            ui.print_warning("No API key entered. Setup cancelled.")
+            return False
+        updates["ANTHROPIC_API_KEY"] = key
+        config.anthropic_api_key = key
+
+    elif chosen == "ollama":
+        try:
+            host = input_fn(f"Ollama host (Enter for {config.ollama_host}): ").strip()
+        except (KeyboardInterrupt, EOFError):
+            ui.write("")
+            ui.print_info("Setup cancelled.")
+            return False
+        if host:
+            updates["OLLAMA_HOST"] = host.rstrip("/")
+            config.ollama_host = host.rstrip("/")
+
+    default_model = DEFAULT_MODELS[chosen]
+    try:
+        model_choice = input_fn(f"Model name (Enter for default '{default_model}'): ").strip()
+    except (KeyboardInterrupt, EOFError):
+        ui.write("")
+        ui.print_info("Setup cancelled.")
+        return False
+
+    config.provider = chosen
+    config.model = model_choice or None
+    updates["TRIXON_MODEL"] = model_choice
+
+    env_path = save_dotenv_values(config.workspace / ".env", updates)
+    ui.print_success(
+        f"Saved `{chosen}` settings to {env_path.name} (model: `{config.resolve_model(chosen)}`)."
+    )
+    return True
+
+
 def _handle_slash_command(
     raw_line: str,
     agent: TrixonAgent,
     config: TrixonConfig,
     ui: TerminalUI,
+    input_fn: Callable[[str], str] = input,
+    secret_fn: Callable[[str], str] = getpass.getpass,
 ) -> bool:
     """Execute a REPL slash command. Returns False when the session should exit."""
     parts = raw_line.strip().split()
@@ -105,6 +222,19 @@ def _handle_slash_command(
 
     if cmd == "/help":
         _print_help(ui)
+        return True
+
+    if cmd == "/setup":
+        hint = args[0].lower() if args else None
+        if _run_setup_wizard(config, ui, provider_hint=hint, input_fn=input_fn, secret_fn=secret_fn):
+            try:
+                new_provider = create_provider(config, provider_name=config.provider)
+                agent.set_provider(new_provider)
+                ui.print_success(
+                    f"Now connected to `{new_provider.name}` (model: `{new_provider.model}`)."
+                )
+            except ProviderError as exc:
+                ui.print_error(str(exc))
         return True
 
     if cmd == "/clear":
@@ -235,6 +365,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     ui = TerminalUI(use_color=False if args.no_color else None)
+
+    if args.setup:
+        hint = args.provider if args.provider and args.provider != "auto" else None
+        _run_setup_wizard(config, ui, provider_hint=hint)
 
     try:
         provider = create_provider(config)

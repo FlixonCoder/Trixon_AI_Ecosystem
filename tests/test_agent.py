@@ -79,6 +79,27 @@ class AgentWorkflowTests(unittest.TestCase):
 
         self.assertFalse(_handle_slash_command("/exit", agent, cfg, agent.ui))
 
+    def test_setup_slash_command_saves_gemini_key_and_switches(self) -> None:
+        agent, _ = self._build_agent(answers=[])
+        cfg = TrixonConfig(workspace=self.ws, provider="mock")
+        inputs = iter([""])  # accept default model gemini-helium
+
+        keep_running = _handle_slash_command(
+            "/setup gemini",
+            agent,
+            cfg,
+            agent.ui,
+            input_fn=lambda _: next(inputs),
+            secret_fn=lambda _: "fake-gemini-key",
+        )
+        self.assertTrue(keep_running)
+        self.assertEqual(agent.provider.name, "gemini")
+        self.assertEqual(agent.provider.model, "gemini-helium")
+        self.assertEqual(cfg.gemini_api_key, "fake-gemini-key")
+        env_text = (self.ws / ".env").read_text(encoding="utf-8")
+        self.assertIn("GEMINI_API_KEY=fake-gemini-key", env_text)
+        self.assertIn("TRIXON_PROVIDER=gemini", env_text)
+
 
 if __name__ == "__main__":
     unittest.main()

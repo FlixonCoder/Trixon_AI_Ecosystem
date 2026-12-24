@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from trixon_cli.config import TrixonConfig, parse_dotenv
+from trixon_cli.config import TrixonConfig, parse_dotenv, save_dotenv_values
 from trixon_cli.models import Message, ToolCall, ToolResult, ToolSpec
 from trixon_cli.providers import (
     AnthropicProvider,
@@ -16,6 +16,7 @@ from trixon_cli.providers import (
     OpenAIProvider,
     create_provider,
 )
+from trixon_cli.providers.base import _build_ssl_context
 
 
 SAMPLE_TOOL = ToolSpec(
@@ -40,6 +41,20 @@ class ConfigAndProvidersTests(unittest.TestCase):
             self.assertEqual(cfg.resolve_provider(), "mock")
             provider = create_provider(cfg)
             self.assertIsInstance(provider, MockProvider)
+
+    def test_save_dotenv_updates_and_preserves_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            env_path.write_text("# header\nFOO=bar\nGEMINI_API_KEY=old\n", encoding="utf-8")
+            save_dotenv_values(env_path, {"GEMINI_API_KEY": "new-key", "TRIXON_PROVIDER": "gemini"})
+            parsed = parse_dotenv(env_path)
+            self.assertEqual(parsed["FOO"], "bar")
+            self.assertEqual(parsed["GEMINI_API_KEY"], "new-key")
+            self.assertEqual(parsed["TRIXON_PROVIDER"], "gemini")
+
+    def test_ssl_context_builds_cleanly(self) -> None:
+        ctx = _build_ssl_context()
+        self.assertIsNotNone(ctx)
 
     def test_gemini_provider_defaults_and_interactions_parsing(self) -> None:
         provider = GeminiProvider(api_key="test-key")

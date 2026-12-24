@@ -39,6 +39,16 @@ you ❯ run git status
 
 ## Connecting a Real AI Model
 
+**Easiest way (interactive setup wizard):**
+
+```bash
+./trixon --setup
+```
+
+Or inside Trixon CLI, type `/setup gemini` (or `openai`, `anthropic`, `ollama`). It securely asks for your API key, saves it to `.env` (which is gitignored), and switches immediately.
+
+**Manual setup:**
+
 1. Copy `.env.example` to `.env`:
    ```bash
    cp .env.example .env
