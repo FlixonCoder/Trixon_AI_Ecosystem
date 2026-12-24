@@ -130,7 +130,7 @@ def _run_setup_wizard(
     updates: dict[str, str] = {"TRIXON_PROVIDER": chosen}
 
     if chosen == "gemini":
-        ui.print_info("Get a Gemini API key at: https://aistudio.google.com/apikey")
+        ui.print_info("Get a Google AI Studio key (starts with 'AIza') at: https://aistudio.google.com/apikey")
         try:
             key = secret_fn("Paste your GEMINI_API_KEY (hidden while typing): ").strip()
         except (KeyboardInterrupt, EOFError):
@@ -139,6 +139,12 @@ def _run_setup_wizard(
             return False
         if not key:
             ui.print_warning("No API key entered. Setup cancelled.")
+            return False
+        if key.startswith("AQ."):
+            ui.print_error(
+                "That looks like a Vertex AI Express key ('AQ....'), which the Gemini Developer API rejects. "
+                "Please create a Google AI Studio key (starts with 'AIza...') at https://aistudio.google.com/apikey."
+            )
             return False
         updates["GEMINI_API_KEY"] = key
         config.gemini_api_key = key

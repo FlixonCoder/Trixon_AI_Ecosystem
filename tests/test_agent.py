@@ -100,6 +100,22 @@ class AgentWorkflowTests(unittest.TestCase):
         self.assertIn("GEMINI_API_KEY=fake-gemini-key", env_text)
         self.assertIn("TRIXON_PROVIDER=gemini", env_text)
 
+    def test_setup_rejects_vertex_express_aq_key(self) -> None:
+        agent, buf = self._build_agent(answers=[])
+        cfg = TrixonConfig(workspace=self.ws, provider="mock")
+
+        keep_running = _handle_slash_command(
+            "/setup gemini",
+            agent,
+            cfg,
+            agent.ui,
+            input_fn=lambda _: "",
+            secret_fn=lambda _: "AQ.Ab8RN6examplevertexkey",
+        )
+        self.assertTrue(keep_running)
+        self.assertEqual(agent.provider.name, "mock")
+        self.assertIn("AIza", buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
